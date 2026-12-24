@@ -89,7 +89,18 @@ class FakeStatementExecution:
             return _Resp(["product"], [["Outback Oatmeal"], ["Pearly Pies"]])
         if "MIN(DATE" in statement:
             return _Resp(["min_date", "max_date"], [["2024-05-01", "2024-05-17"]])
+        if "GROUP BY 1 ORDER BY 1" in statement:
+            return _Resp(["day", "total"], [["2024-05-01", "100"], ["2024-05-02", "150"]])
+        if "ORDER BY total DESC LIMIT 5" in statement:
+            return _Resp(["product", "total"], [["Pearly Pies", "200"], ["Outback Oatmeal", "120"]])
+        if "ORDER BY dateTime" in statement:
+            return _Resp(
+                ["dateTime", "franchiseID", "product", "quantity", "unitPrice", "totalPrice", "paymentMethod"],
+                [["2024-05-01 10:00:00", "3000015", "Pearly Pies", "2", "25.0", "50.0", "visa"]],
+            )
         if "SUM(totalPrice)" in statement:
+            if "2024-05-02" in statement:  # previous-window query for the compare test
+                return _Resp(["total_sales", "order_count"], [["615.0", "5"]])
             return _Resp(["total_sales", "order_count"], [["1234.5", "7"]])
         return _Resp(["x"], [["1"]])
 
@@ -152,7 +163,7 @@ def test_total_sales_applies_all_filters(client):
         "/api/total-sales",
         json={"store_id": "3000015", "sku": "Pearly Pies", "min_date": "2024-05-01", "max_date": "2024-05-17"},
     )
-    sql = fake.statement_execution.calls[-1]
+    sql = fake.statement_execution.calls[0]  # first call is the current-window totals query
     assert "franchiseID = '3000015'" in sql
     assert "product = 'Pearly Pies'" in sql
     assert "DATE(dateTime) >= '2024-05-01'" in sql
@@ -225,3 +236,37 @@ def test_frontend_is_served(client):
 def test_health(client):
     c, _ = client
     assert c.get("/api/health").json() == {"status": "ok"}
+
+
+def test_total_sales_includes_previous_window(client):
+    c, fake = client
+    r = c.post("/api/total-sales", json={
+        "store_id": "3000015", "sku": "Pearly Pies", "min_date": "2024-05-10", "max_date": "2024-05-17",
+    })
+    body = r.json()
+    assert body["ok"] is True
+    assert body["prev_min_date"] == "2024-05-02"
+    assert body["prev_max_date"] == "2024-05-09"
+    assert body["prev_total_sales"] == 615.0
+    assert body["change_pct"] == round((1234.5 - 615.0) / 615.0 * 100, 1)
+
+
+def test_visuals_returns_trend_and_top_products(client):
+    c, fake = client
+    r = c.post("/api/visuals", json={
+        "store_id": "3000015", "sku": "", "min_date": "2024-05-01", "max_date": "2024-05-12",
+    })
+    body = r.json()
+    assert body["ok"] is True
+    assert body["trend"][0]["day"] == "2024-05-01"
+    assert float(body["trend"][1]["total"]) == 150.0
+    assert body["top_products"][0]["product"] == "Pearly Pies"
+
+
+def test_export_csv(client):
+    c, fake = client
+    r = c.get("/api/export", params={"store_id": "3000015", "min_date": "2024-05-01", "max_date": "2024-05-17"})
+    assert r.status_code == 200
+    assert "text/csv" in r.headers["content-type"]
+    assert "franchiseID" in r.text
+    assert "Pearly Pies" in r.text

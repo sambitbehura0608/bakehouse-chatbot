@@ -1,11 +1,14 @@
+import csv
+import io
 import os
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementState
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 # Configurable via environment variables (see app.yaml); defaults match this workspace.
@@ -142,6 +145,25 @@ def _load_meta():
 
 
 
+def _sql_str(value):
+    """Escape a user-supplied value for safe interpolation into a SQL string literal."""
+    return str(value).replace("'", "''").strip()
+
+
+def _filters_where(store_id, sku, min_date, max_date):
+    """Build the WHERE clause shared by total-sales, visuals and export."""
+    filters = ["1=1"]
+    if store_id and store_id.strip():
+        filters.append(f"franchiseID = '{_sql_str(store_id)}'")
+    if sku and sku.strip():
+        filters.append(f"product = '{_sql_str(sku)}'")
+    if min_date and min_date.strip():
+        filters.append(f"DATE(dateTime) >= '{_sql_str(min_date)}'")
+    if max_date and max_date.strip():
+        filters.append(f"DATE(dateTime) <= '{_sql_str(max_date)}'")
+    return " AND ".join(filters)
+
+
 def _context(req: SalesFilterRequest):
     return {
         "store_id": req.store_id or "All",
@@ -153,18 +175,8 @@ def _context(req: SalesFilterRequest):
 
 @app.post("/api/total-sales")
 def get_total_sales(req: SalesFilterRequest):
-    """Run exact SQL for the structured input window."""
-    filters = ["1=1"]
-    if req.store_id and req.store_id.strip():
-        filters.append(f"franchiseID = '{req.store_id.strip()}'")
-    if req.sku and req.sku.strip():
-        filters.append(f"product = '{req.sku.strip()}'")
-    if req.min_date and req.min_date.strip():
-        filters.append(f"DATE(dateTime) >= '{req.min_date.strip()}'")
-    if req.max_date and req.max_date.strip():
-        filters.append(f"DATE(dateTime) <= '{req.max_date.strip()}'")
-
-    where_clause = " AND ".join(filters)
+    """Run exact SQL for the structured input window, with previous-window comparison."""
+    where_clause = _filters_where(req.store_id, req.sku, req.min_date, req.max_date)
     sql = f"""
         SELECT
             COALESCE(SUM(totalPrice), 0) AS total_sales,
@@ -189,7 +201,96 @@ def get_total_sales(req: SalesFilterRequest):
 
     total_sales = float(rows[0][0]) if rows[0][0] is not None else 0.0
     order_count = int(rows[0][1]) if rows[0][1] is not None else 0
-    return {"ok": True, "total_sales": total_sales, "order_count": order_count, "context": _context(req)}
+
+    out = {"ok": True, "total_sales": total_sales, "order_count": order_count, "context": _context(req)}
+
+    # Previous equal-length window, same filters (only when both dates are valid).
+    try:
+        d_min = date.fromisoformat(req.min_date.strip())
+        d_max = date.fromisoformat(req.max_date.strip())
+    except (ValueError, AttributeError):
+        return out
+    length = (d_max - d_min).days + 1
+    prev_max = d_min - timedelta(days=1)
+    prev_min = prev_max - timedelta(days=length - 1)
+    prev_where = _filters_where(req.store_id, req.sku, prev_min.isoformat(), prev_max.isoformat())
+    prev_sql = f"""
+        SELECT COALESCE(SUM(totalPrice), 0) AS total_sales, COUNT(*) AS order_count
+        FROM samples.bakehouse.sales_transactions
+        WHERE {prev_where}
+    """
+    try:
+        prev_resp = get_w().statement_execution.execute_statement(
+            warehouse_id=WAREHOUSE_ID, statement=prev_sql, wait_timeout="30s"
+        )
+        if prev_resp.status.state == StatementState.SUCCEEDED:
+            prev_rows = prev_resp.result.data_array or []
+            if prev_rows:
+                prev_total = float(prev_rows[0][0] or 0)
+                prev_orders = int(prev_rows[0][1] or 0)
+                out["prev_total_sales"] = prev_total
+                out["prev_order_count"] = prev_orders
+                out["prev_min_date"] = prev_min.isoformat()
+                out["prev_max_date"] = prev_max.isoformat()
+                out["change_pct"] = round((total_sales - prev_total) / prev_total * 100, 1) if prev_total > 0 else None
+    except Exception:
+        pass  # comparison is best-effort; the headline numbers still stand
+    return out
+
+
+@app.post("/api/visuals")
+def get_visuals(req: SalesFilterRequest):
+    """Direct SQL for the session charts: daily trend and top products (no Genie round-trip)."""
+    where_clause = _filters_where(req.store_id, req.sku, req.min_date, req.max_date)
+    try:
+        trend = run_query(f"""
+            SELECT CAST(DATE(dateTime) AS STRING) AS day, SUM(totalPrice) AS total
+            FROM samples.bakehouse.sales_transactions
+            WHERE {where_clause}
+            GROUP BY 1 ORDER BY 1
+        """)
+        top = run_query(f"""
+            SELECT product, SUM(totalPrice) AS total
+            FROM samples.bakehouse.sales_transactions
+            WHERE {where_clause}
+            GROUP BY product ORDER BY total DESC LIMIT 5
+        """)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    return {
+        "ok": True,
+        "trend": [{"day": r["day"], "total": float(r["total"] or 0)} for r in trend],
+        "top_products": [{"product": r["product"], "total": float(r["total"] or 0)} for r in top],
+    }
+
+
+@app.get("/api/export")
+def export_csv(store_id: str = "", sku: str = "", min_date: str = "", max_date: str = ""):
+    """Download the filtered window's transactions as CSV."""
+    where_clause = _filters_where(store_id, sku, min_date, max_date)
+    try:
+        rows = run_query(f"""
+            SELECT CAST(dateTime AS STRING) AS dateTime,
+                   CAST(franchiseID AS STRING) AS franchiseID,
+                   product, quantity, unitPrice, totalPrice, paymentMethod
+            FROM samples.bakehouse.sales_transactions
+            WHERE {where_clause}
+            ORDER BY dateTime
+        """)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["dateTime", "franchiseID", "product", "quantity", "unitPrice", "totalPrice", "paymentMethod"])
+    for r in rows:
+        writer.writerow([r.get("dateTime"), r.get("franchiseID"), r.get("product"), r.get("quantity"),
+                         r.get("unitPrice"), r.get("totalPrice"), r.get("paymentMethod")])
+    filename = f"bakehouse_{(min_date or 'all')}_to_{(max_date or 'all')}.csv"
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/api/chat")
