@@ -100,6 +100,7 @@ def get_meta():
 
 
 def _load_meta():
+    global _meta_cache
     if _meta_cache is None:
         franchises = run_query(
             """

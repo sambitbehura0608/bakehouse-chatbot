@@ -13,16 +13,8 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen">
 <div id="root"></div>
 <script>
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 const h = React.createElement;
-
-const SUGGESTIONS = [
-  "What are the top selling products in this window?",
-  "Show me the daily sales trend",
-  "Who are my top customers in this window?",
-  "What payment methods were used for these orders?",
-  "Compare this window's sales to the overall franchise average",
-];
 
 const FALLBACK_RANGE = { min_date: "2024-05-01", max_date: "2024-05-17" };
 
@@ -36,41 +28,37 @@ function Logo() {
     h("circle", { cx: "14", cy: "30", r: "2.4", fill: "#78350f" }));
 }
 
-function PickerModal(props) {
-  const { title, items, onPick, onClose, placeholder } = props;
+// Searchable dropdown: type to filter, partial matches included, click to select.
+function Combobox(props) {
+  const { value, onChange, options, placeholder } = props;
+  const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const filtered = items.filter(function (it) {
-    return (it.label + " " + it.sub).toLowerCase().includes(q.toLowerCase());
+  const selected = options.find(function (o) { return o.id === value; });
+  const filtered = options.filter(function (o) {
+    return (o.label + " " + (o.sub || "")).toLowerCase().includes(q.toLowerCase());
   });
-  return h("div", {
-    className: "fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4",
-    onClick: onClose,
-  },
-    h("div", {
-      className: "bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md max-h-[70vh] flex flex-col shadow-2xl",
-      onClick: function (e) { e.stopPropagation(); },
-    },
-      h("div", { className: "p-4 border-b border-slate-800" },
-        h("p", { className: "font-semibold text-amber-300 mb-3" }, title),
-        h("input", {
-          autoFocus: true,
-          value: q,
-          onChange: function (e) { setQ(e.target.value); },
-          placeholder: placeholder || "Search...",
-          className: "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-500",
-        })),
-      h("div", { className: "overflow-y-auto p-2 space-y-1" },
-        filtered.length === 0
-          ? h("p", { className: "text-sm text-slate-500 p-3" }, "Nothing matches your search.")
-          : filtered.map(function (it) {
-              return h("button", {
-                key: it.id,
-                onClick: function () { onPick(it); },
-                className: "w-full text-left hover:bg-slate-800 active:bg-slate-700 rounded-lg px-3 py-2 transition-colors",
-              },
-                h("p", { className: "text-sm font-medium text-slate-100" }, it.label),
-                h("p", { className: "text-xs text-slate-400" }, it.sub));
-            }))));
+  return h("div", { className: "relative" },
+    h("input", {
+      value: open ? q : (selected ? selected.label : ""),
+      placeholder: placeholder,
+      onFocus: function () { setOpen(true); setQ(""); },
+      onBlur: function () { setTimeout(function () { setOpen(false); }, 150); },
+      onChange: function (e) { setQ(e.target.value); setOpen(true); },
+      className: "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 transition-colors",
+    }),
+    open && h("div", { className: "absolute z-40 mt-1 w-full max-h-56 overflow-y-auto bg-slate-900 border border-slate-700 rounded-lg shadow-2xl" },
+      filtered.length === 0
+        ? h("p", { className: "text-xs text-slate-500 px-3 py-2" }, "No matches for \"" + q + "\"")
+        : filtered.map(function (o) {
+            return h("button", {
+              type: "button",
+              key: o.id,
+              onMouseDown: function (e) { e.preventDefault(); onChange(o.id); setOpen(false); },
+              className: "w-full text-left px-3 py-2 hover:bg-slate-800 active:bg-slate-700 transition-colors",
+            },
+              h("p", { className: "text-sm text-slate-100" }, o.label),
+              o.sub && h("p", { className: "text-xs text-slate-400" }, o.sub));
+          })));
 }
 
 function App() {
@@ -80,7 +68,6 @@ function App() {
 
   const [storeId, setStoreId] = useState("");
   const [sku, setSku] = useState("");
-  const [preset, setPreset] = useState("full");
   const [minDate, setMinDate] = useState("");
   const [maxDate, setMaxDate] = useState("");
 
@@ -96,10 +83,15 @@ function App() {
   const [chatError, setChatError] = useState("");
   const [conversationId, setConversationId] = useState(null);
   const [openSqlIdx, setOpenSqlIdx] = useState(null);
+  const [chips, setChips] = useState([]);
 
   const [sessions, setSessions] = useState([]);
   const [currentId, setCurrentId] = useState(null);
-  const [modal, setModal] = useState(null);
+  const chatEndRef = useRef(null);
+
+  useEffect(function () {
+    if (chatEndRef.current) chatEndRef.current.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loadingChat]);
 
   // Identity + meta + saved sessions, loaded once on mount.
   useEffect(function () {
@@ -112,33 +104,57 @@ function App() {
     }).catch(function () { setEmail("local-user"); });
 
     fetch("/api/meta").then(function (r) { return r.json(); }).then(function (data) {
-      if (data && data.error) { setMetaError(String(data.error)); setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE }); }
-      else { setMeta(data); }
-    }).catch(function (err) { setMetaError("Could not load options: " + err.message); setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE }); });
+      if (data && data.error) {
+        setMetaError(String(data.error));
+        setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE });
+      } else {
+        setMeta(data);
+        const dr = (data && data.date_range) || FALLBACK_RANGE;
+        setMinDate(function (prev) { return prev || dr.min_date; });
+        setMaxDate(function (prev) { return prev || dr.max_date; });
+      }
+    }).catch(function (err) {
+      setMetaError("Could not load options: " + err.message);
+      setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE });
+    });
   }, []);
 
   const dr = (meta && meta.date_range) || FALLBACK_RANGE;
-
-  let effMin = minDate;
-  let effMax = maxDate;
-  if (preset === "full") { effMin = dr.min_date; effMax = dr.max_date; }
-  else if (preset === "last7") {
-    effMax = dr.max_date;
-    const d = new Date(dr.max_date + "T00:00:00Z");
-    d.setUTCDate(d.getUTCDate() - 6);
-    effMin = d.toISOString().slice(0, 10);
-  }
+  const dateInvalid = !!(minDate && maxDate && minDate > maxDate);
 
   function sessionsKey() { return "bakehouse_sessions_" + (email || "local-user"); }
+
+  function franchiseLabel(id) {
+    if (!id) return "all franchises";
+    if (meta && meta.franchises) {
+      const f = meta.franchises.find(function (x) { return x.franchiseID === id; });
+      if (f) return f.name + " (" + id + ")";
+    }
+    return "franchise " + id;
+  }
+
+  // Suggested questions tailored to the current selection.
+  function buildChips(sid, skuVal, effMin, effMax) {
+    const fname = franchiseLabel(sid);
+    const pname = skuVal || "all products";
+    return [
+      "What are the top selling products for " + fname + "?",
+      "Show me the daily sales trend for " + pname + " between " + effMin + " and " + effMax,
+      "Who are my top customers for " + pname + "?",
+      "What payment methods were used for these orders?",
+      "Compare this window's sales to the overall franchise average",
+      "What do customer reviews say about " + pname + "?",
+    ];
+  }
 
   // Auto-save the active session whenever it changes.
   useEffect(function () {
     if (!isLocked || !salesSummary) return;
     const s = {
       id: currentId || ("s" + Date.now() + Math.floor(Math.random() * 1000)),
-      title: franchiseLabel(storeId) + " \u00b7 " + (sku || "All products") + " \u00b7 " + effMin + " \u2192 " + effMax,
+      title: franchiseLabel(storeId) + " \u00b7 " + (sku || "All products") + " \u00b7 " + minDate + " \u2192 " + maxDate,
       updatedAt: Date.now(),
-      filters: { storeId: storeId, sku: sku, minDate: effMin, maxDate: effMax },
+      filters: { storeId: storeId, sku: sku, minDate: minDate, maxDate: maxDate },
       summary: salesSummary,
       context: context,
       messages: messages,
@@ -152,15 +168,6 @@ function App() {
     if (!currentId) setCurrentId(s.id);
   }, [messages, isLocked]);
 
-  function franchiseLabel(id) {
-    if (!id) return "All franchises";
-    if (meta && meta.franchises) {
-      const f = meta.franchises.find(function (x) { return x.franchiseID === id; });
-      if (f) return f.name + " (" + id + ")";
-    }
-    return "Franchise " + id;
-  }
-
   function newSession() {
     setIsLocked(false);
     setSalesSummary(null);
@@ -171,14 +178,13 @@ function App() {
     setCurrentId(null);
     setInput("");
     setChatError("");
-    setPreset("full");
+    setChips([]);
   }
 
   function restoreSession(s) {
     setIsLocked(true);
     setStoreId(s.filters.storeId || "");
     setSku(s.filters.sku || "");
-    setPreset("custom");
     setMinDate(s.filters.minDate || "");
     setMaxDate(s.filters.maxDate || "");
     setSalesSummary(s.summary || null);
@@ -189,6 +195,7 @@ function App() {
     setCurrentId(s.id);
     setInput("");
     setChatError("");
+    setChips(buildChips(s.filters.storeId || "", s.filters.sku || "", s.filters.minDate || "", s.filters.maxDate || ""));
   }
 
   function deleteSession(id, e) {
@@ -203,12 +210,13 @@ function App() {
 
   function handleStartSession(e) {
     e.preventDefault();
+    if (dateInvalid || !minDate || !maxDate) return;
     setLoadingSales(true);
     setSalesError("");
     fetch("/api/total-sales", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ store_id: storeId, sku: sku, min_date: effMin, max_date: effMax }),
+      body: JSON.stringify({ store_id: storeId, sku: sku, min_date: minDate, max_date: maxDate }),
     }).then(function (r) { return r.json(); }).then(function (data) {
       if (data.ok) {
         setIsLocked(true);
@@ -216,10 +224,11 @@ function App() {
         setContext(data.context || {});
         setMessages([{ role: "assistant", content:
           "Session started for " + franchiseLabel(storeId) + ", product: " + (sku || "All") +
-          ", " + effMin + " to " + effMax + ".\n\nTotal sales: $" + Number(data.total_sales).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
-          " across " + data.order_count + " orders.\n\nAsk me anything about this window \u2014 or pick a suggestion below." }]);
+          ", " + minDate + " to " + maxDate + ".\n\nTotal sales: $" + Number(data.total_sales).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+          " across " + data.order_count + " orders.\n\nAsk me anything about this window \u2014 or pick one of the suggested questions below." }]);
         setCurrentId(null);
         setConversationId(null);
+        setChips(buildChips(storeId, sku, minDate, maxDate));
       } else {
         setSalesError(data.error || "Unknown error");
       }
@@ -231,8 +240,7 @@ function App() {
     if (e && e.preventDefault) e.preventDefault();
     const trimmed = (preset_ || input).trim();
     if (!trimmed || loadingChat) return;
-    const userMsg = { role: "user", content: trimmed };
-    setMessages(function (prev) { return prev.concat([userMsg]); });
+    setMessages(function (prev) { return prev.concat([{ role: "user", content: trimmed }]); });
     setInput("");
     setLoadingChat(true);
     setChatError("");
@@ -251,29 +259,14 @@ function App() {
       .finally(function () { setLoadingChat(false); });
   }
 
-  function fillExample() {
-    setStoreId("3000015");
-    setSku("Pearly Pies");
-    setPreset("custom");
-    setMinDate(dr.min_date);
-    setMaxDate(dr.max_date);
-  }
-
-  // ---- picker modal data ----
-  let modalItems = [];
-  if (modal) {
-    if (modal.type === "franchise") {
-      modalItems = (meta ? meta.franchises : []).map(function (f) {
-        return { id: f.franchiseID, label: f.franchiseID + " \u2014 " + f.name, sub: f.city + ", " + f.country };
-      });
-    } else {
-      modalItems = (meta ? meta.products : []).map(function (p) {
-        return { id: p, label: p, sub: "Bakery product" };
-      });
-    }
-  }
-
   const inputCls = "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-amber-500 transition-colors";
+
+  const franchiseOptions = [{ id: "", label: "All franchises", sub: "No franchise filter" }].concat(
+    (meta ? meta.franchises : []).map(function (fl) {
+      return { id: fl.franchiseID, label: fl.franchiseID + " \u2014 " + fl.name, sub: fl.city + ", " + fl.country };
+    }));
+  const productOptions = [{ id: "", label: "All products", sub: "No product filter" }].concat(
+    (meta ? meta.products : []).map(function (p) { return { id: p, label: p, sub: "Bakery product" }; }));
 
   // ---- start form ----
   const startForm = h("div", { className: "bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" },
@@ -281,47 +274,31 @@ function App() {
     h("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-4" },
       h("div", { className: "space-y-1.5" },
         h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "Franchise"),
-        h("div", { className: "flex gap-2" },
-          h("select", { value: storeId, onChange: function (e) { setStoreId(e.target.value); }, className: inputCls },
-            h("option", { value: "" }, "All franchises"),
-            meta && meta.franchises.map(function (f) {
-              return h("option", { key: f.franchiseID, value: f.franchiseID }, f.franchiseID + " \u2014 " + f.name + " (" + f.city + ")");
-            })),
-          h("button", { type: "button", onClick: function () { setModal({ type: "franchise" }); },
-            className: "shrink-0 text-xs font-semibold border border-slate-700 hover:border-amber-500 hover:text-amber-300 rounded-lg px-3 transition-colors" }, "Browse")),
-        h("p", { className: "text-[11px] text-red-300" }, metaError ? "Options unavailable: " + metaError : "Pick from the dropdown or browse all " + ((meta && meta.franchises.length) || "") + " franchises")),
+        h(Combobox, { value: storeId, onChange: setStoreId, options: franchiseOptions, placeholder: "Search franchise by ID, name or city..." }),
+        h("p", { className: "text-[11px] text-slate-500" }, metaError ? "Options unavailable: " + metaError : "Type to search \u2014 partial matches work")),
       h("div", { className: "space-y-1.5" },
         h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "Product"),
-        h("div", { className: "flex gap-2" },
-          h("select", { value: sku, onChange: function (e) { setSku(e.target.value); }, className: inputCls },
-            h("option", { value: "" }, "All products"),
-            meta && meta.products.map(function (p) {
-              return h("option", { key: p, value: p }, p);
-            })),
-          h("button", { type: "button", onClick: function () { setModal({ type: "product" }); },
-            className: "shrink-0 text-xs font-semibold border border-slate-700 hover:border-amber-500 hover:text-amber-300 rounded-lg px-3 transition-colors" }, "Browse")),
-        h("p", { className: "text-[11px] text-slate-500" }, "Tap Browse to see every product as clickable cards")),
+        h(Combobox, { value: sku, onChange: setSku, options: productOptions, placeholder: "Search products..." }),
+        h("p", { className: "text-[11px] text-slate-500" }, "Type to search \u2014 partial matches work")),
       h("div", { className: "space-y-1.5" },
-        h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "Date range"),
-        h("select", { value: preset, onChange: function (e) { setPreset(e.target.value); }, className: inputCls },
-          h("option", { value: "full" }, "Full sales window (" + dr.min_date + " \u2192 " + dr.max_date + ")"),
-          h("option", { value: "last7" }, "Last 7 days of window"),
-          h("option", { value: "custom" }, "Custom range")),
-        h("p", { className: "text-[11px] text-slate-500" }, "Sales data covers " + dr.min_date + " to " + dr.max_date + ", 2024")),
-      preset === "custom" && h("div", { className: "grid grid-cols-2 gap-3 items-end" },
-        h("div", { className: "space-y-1.5" },
-          h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "From"),
-          h("input", { type: "date", value: minDate, onChange: function (e) { setMinDate(e.target.value); }, style: { colorScheme: "dark" }, className: inputCls })),
-        h("div", { className: "space-y-1.5" },
-          h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "To"),
-          h("input", { type: "date", value: maxDate, onChange: function (e) { setMaxDate(e.target.value); }, style: { colorScheme: "dark" }, className: inputCls })))),
+        h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "From date"),
+        h("input", { type: "date", value: minDate, onChange: function (e) { setMinDate(e.target.value); }, style: { colorScheme: "dark" }, className: inputCls }),
+        h("p", { className: "text-[11px] text-slate-500" }, "Pick month, day and year")),
+      h("div", { className: "space-y-1.5" },
+        h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "To date"),
+        h("input", { type: "date", value: maxDate, onChange: function (e) { setMaxDate(e.target.value); }, style: { colorScheme: "dark" }, className: inputCls }),
+        h("p", { className: "text-[11px] text-slate-500" }, "Pick month, day and year"))),
+    dateInvalid && h("div", { className: "text-sm text-red-300 bg-red-950/50 border border-red-800 rounded-lg px-3 py-2" },
+      "Invalid range: the To date must be on or after the From date."),
     salesError && h("div", { className: "text-sm text-red-300 bg-red-950/50 border border-red-800 rounded-lg px-3 py-2" }, salesError),
     h("div", { className: "flex flex-wrap items-center gap-3 pt-1" },
-      h("button", { onClick: handleStartSession, disabled: loadingSales,
+      h("button", { onClick: handleStartSession, disabled: loadingSales || dateInvalid || !minDate || !maxDate,
         className: "bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-900 font-bold rounded-xl px-5 py-2.5 text-sm transition-colors" },
         loadingSales ? "Starting..." : "Start Session"),
-      h("button", { type: "button", onClick: fillExample, className: "text-xs text-slate-400 hover:text-amber-300 underline transition-colors" },
-        "Try a real example: Butter Babies \u00b7 Pearly Pies")));
+      h("button", { type: "button", onClick: function () { setMinDate(dr.min_date); setMaxDate(dr.max_date); },
+        className: "text-xs text-slate-400 hover:text-amber-300 underline transition-colors" },
+        "Use full window (" + dr.min_date + " \u2192 " + dr.max_date + ")")),
+    h("p", { className: "text-[11px] text-slate-500" }, "Sales data covers " + dr.min_date + " to " + dr.max_date + ", 2024."));
 
   // ---- chat area ----
   const summaryCard = salesSummary && h("div", { className: "bg-amber-500/10 border border-amber-500/30 rounded-2xl p-5 mb-5 flex flex-wrap gap-x-10 gap-y-3" },
@@ -332,11 +309,11 @@ function App() {
       h("p", { className: "text-[11px] uppercase font-semibold text-amber-400/80 tracking-wider" }, "Orders"),
       h("p", { className: "text-2xl font-bold text-amber-300" }, salesSummary.order_count)));
 
-  const suggestionChips = isLocked && messages.length === 1 && !loadingChat &&
+  const suggestionChips = isLocked && chips.length > 0 && !loadingChat &&
     h("div", { className: "mt-4" },
-      h("p", { className: "text-xs text-slate-400 mb-2 font-semibold" }, "Try asking"),
+      h("p", { className: "text-xs text-slate-400 mb-2 font-semibold" }, "Suggested questions for this selection"),
       h("div", { className: "flex flex-wrap gap-2" },
-        SUGGESTIONS.map(function (s) {
+        chips.map(function (s) {
           return h("button", { key: s, onClick: function (e) { handleSendMessage(e, s); },
             className: "text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-amber-500/60 rounded-full px-3.5 py-1.5 text-slate-300 transition-colors" }, s);
         })));
@@ -352,7 +329,7 @@ function App() {
               h("button", { onClick: function () { setOpenSqlIdx(openSqlIdx === i ? null : i); },
                 className: "text-xs text-amber-400 underline hover:text-amber-300 transition-colors" },
                 openSqlIdx === i ? "Hide SQL" : "View SQL"),
-              openSqlIdx === i && h("pre", { className: "mt-2 bg-black/60 border border-slate-800 rounded-xl p-3 text-xs text-amber-100 overflow-x-auto whitespace-pre-wrap" }, m.sql))))
+              openSqlIdx === i && h("pre", { className: "mt-2 bg-black/60 border border-slate-800 rounded-xl p-3 text-xs text-amber-100 overflow-x-auto whitespace-pre-wrap" }, m.sql))));
       }),
       loadingChat && h("div", { className: "flex justify-start" },
         h("div", { className: "bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-400" }, "Genie is thinking...")),
@@ -378,7 +355,7 @@ function App() {
             return h("div", {
               key: s.id,
               onClick: function () { restoreSession(s); },
-              className: (active ? "border-amber-500/60 bg-amber-500/10" : "border-slate-800 bg-slate-900 hover:bg-slate-800") + " border rounded-xl px-3 py-2.5 cursor-pointer transition-colors group",
+              className: (active ? "border-amber-500/60 bg-amber-500/10" : "border-slate-800 bg-slate-900 hover:bg-slate-800") + " border rounded-xl px-3 py-2.5 cursor-pointer transition-colors",
             },
               h("div", { className: "flex items-start justify-between gap-2" },
                 h("p", { className: "text-xs font-semibold text-slate-200 leading-snug" }, s.title),
@@ -396,19 +373,7 @@ function App() {
           h("div", null,
             h("h1", { className: "text-xl md:text-2xl font-bold tracking-tight" }, "Bakehouse Sales Assistant"),
             h("p", { className: "text-xs text-slate-400" }, "Structured filters + Genie-powered answers \u00b7 " + (email || "")))),
-        !isLocked ? startForm : chatArea,
-        !isLocked && h("p", { className: "text-[11px] text-slate-500 mt-4 text-center" },
-          "Pick a franchise, product and date range \u2014 then chat with Genie about that window."))),
-    modal && h(PickerModal, {
-      title: modal.type === "franchise" ? "Choose a franchise" : "Choose a product",
-      items: modalItems,
-      placeholder: modal.type === "franchise" ? "Search by ID, name or city..." : "Search products...",
-      onPick: function (it) {
-        if (modal.type === "franchise") setStoreId(it.id); else setSku(it.id);
-        setModal(null);
-      },
-      onClose: function () { setModal(null); },
-    }));
+        !isLocked ? startForm : chatArea)));
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(h(App));
