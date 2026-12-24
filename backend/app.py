@@ -92,6 +92,14 @@ def whoami(request: Request):
 def get_meta():
     """Franchises, products and sales date range for the UI pickers (cached per process)."""
     global _meta_cache
+    try:
+        _load_meta()
+    except Exception as e:
+        return {"error": str(e)}
+    return _meta_cache
+
+
+def _load_meta():
     if _meta_cache is None:
         franchises = run_query(
             """

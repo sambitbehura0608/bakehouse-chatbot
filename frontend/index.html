@@ -76,7 +76,7 @@ function PickerModal(props) {
 function App() {
   const [email, setEmail] = useState(null);
   const [meta, setMeta] = useState(null);
-  const [metaError, setMetaError] = useState(false);
+  const [metaError, setMetaError] = useState("");
 
   const [storeId, setStoreId] = useState("");
   const [sku, setSku] = useState("");
@@ -111,10 +111,10 @@ function App() {
       } catch (e) { setSessions([]); }
     }).catch(function () { setEmail("local-user"); });
 
-    fetch("/api/meta").then(function (r) {
-      if (!r.ok) throw new Error("meta failed");
-      return r.json();
-    }).then(setMeta).catch(function () { setMetaError(true); setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE }); });
+    fetch("/api/meta").then(function (r) { return r.json(); }).then(function (data) {
+      if (data && data.error) { setMetaError(String(data.error)); setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE }); }
+      else { setMeta(data); }
+    }).catch(function (err) { setMetaError("Could not load options: " + err.message); setMeta({ franchises: [], products: [], date_range: FALLBACK_RANGE }); });
   }, []);
 
   const dr = (meta && meta.date_range) || FALLBACK_RANGE;
@@ -289,7 +289,7 @@ function App() {
             })),
           h("button", { type: "button", onClick: function () { setModal({ type: "franchise" }); },
             className: "shrink-0 text-xs font-semibold border border-slate-700 hover:border-amber-500 hover:text-amber-300 rounded-lg px-3 transition-colors" }, "Browse")),
-        h("p", { className: "text-[11px] text-slate-500" }, metaError ? "Could not load franchise list \u2014 you can still type the ID in chat." : "Pick from the dropdown or browse all " + ((meta && meta.franchises.length) || "") + " franchises")),
+        h("p", { className: "text-[11px] text-red-300" }, metaError ? "Options unavailable: " + metaError : "Pick from the dropdown or browse all " + ((meta && meta.franchises.length) || "") + " franchises")),
       h("div", { className: "space-y-1.5" },
         h("label", { className: "text-xs font-semibold uppercase tracking-wide text-slate-400" }, "Product"),
         h("div", { className: "flex gap-2" },
