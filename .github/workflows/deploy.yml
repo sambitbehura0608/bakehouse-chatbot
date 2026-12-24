@@ -30,12 +30,22 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Upload source to Databricks workspace
+        run: python .github/scripts/upload_source.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
       - name: Setup Databricks CLI
         uses: databricks/setup-cli@main
 
       - name: Deploy app
-        run: |
-          databricks apps deploy bakehouse-chatbot --source-code-path "$GITHUB_WORKSPACE" --output JSON
+        run: databricks apps deploy bakehouse-chatbot --source-code-path "/Workspace/Users/sambit.behura@tigeranalytics.com/bakehouse-chatbot-ci" --output JSON
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
