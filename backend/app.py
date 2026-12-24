@@ -49,7 +49,8 @@ def run_query(sql: str):
     if resp.status.state != StatementState.SUCCEEDED:
         err = resp.status.error.message if resp.status.error else str(resp.status.state)
         raise RuntimeError(f"Query failed: {err}")
-    cols = [c.name for c in resp.manifest.columns]
+    schema = resp.manifest.schema
+    cols = [c.name for c in (schema.columns or []) if c.name] if schema else []
     rows = resp.result.data_array or []
     return [dict(zip(cols, row)) for row in rows]
 
@@ -102,32 +103,43 @@ def get_meta():
 def _load_meta():
     global _meta_cache
     if _meta_cache is None:
-        franchises = run_query(
-            """
-            SELECT CAST(f.franchiseID AS STRING) AS franchiseID, f.name, f.city, f.country
-            FROM samples.bakehouse.sales_franchises f
-            WHERE f.franchiseID IN (
-                SELECT DISTINCT franchiseID FROM samples.bakehouse.sales_transactions
+        # Options are derived from sales_transactions, the table the app is
+        # guaranteed to read; franchise details are best-effort enrichment.
+        rows = run_query(
+            "SELECT DISTINCT CAST(franchiseID AS STRING) AS franchiseID "
+            "FROM samples.bakehouse.sales_transactions ORDER BY franchiseID"
+        )
+        franchises = [
+            {"franchiseID": r["franchiseID"], "name": "", "city": "", "country": ""}
+            for r in rows
+        ]
+        try:
+            details = run_query(
+                "SELECT CAST(f.franchiseID AS STRING) AS franchiseID, f.name, f.city, f.country "
+                "FROM samples.bakehouse.sales_franchises f "
+                "WHERE f.franchiseID IN (SELECT DISTINCT franchiseID FROM samples.bakehouse.sales_transactions)"
             )
-            ORDER BY f.name
-            """
-        )
-        products = run_query(
-            "SELECT DISTINCT product FROM samples.bakehouse.sales_transactions ORDER BY product"
-        )
-        date_range = run_query(
-            """
-            SELECT CAST(MIN(DATE(dateTime)) AS STRING) AS min_date,
-                   CAST(MAX(DATE(dateTime)) AS STRING) AS max_date
-            FROM samples.bakehouse.sales_transactions
-            """
+            dmap = {d["franchiseID"]: d for d in details}
+            for fr in franchises:
+                d = dmap.get(fr["franchiseID"])
+                if d:
+                    fr["name"] = d["name"] or ""
+                    fr["city"] = d["city"] or ""
+                    fr["country"] = d["country"] or ""
+        except Exception:
+            pass  # enrichment is optional; IDs alone still populate the dropdown
+        products = [
+            r["product"]
+            for r in run_query("SELECT DISTINCT product FROM samples.bakehouse.sales_transactions ORDER BY product")
+        ]
+        rng = run_query(
+            "SELECT CAST(MIN(DATE(dateTime)) AS STRING) AS min_date, "
+            "CAST(MAX(DATE(dateTime)) AS STRING) AS max_date "
+            "FROM samples.bakehouse.sales_transactions"
         )[0]
-        _meta_cache = {
-            "franchises": franchises,
-            "products": [p["product"] for p in products],
-            "date_range": date_range,
-        }
-    return _meta_cache
+        _meta_cache = {"franchises": franchises, "products": products, "date_range": rng}
+
+
 
 
 def _context(req: SalesFilterRequest):

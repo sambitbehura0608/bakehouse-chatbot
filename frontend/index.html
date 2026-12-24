@@ -128,9 +128,9 @@ function App() {
     if (!id) return "all franchises";
     if (meta && meta.franchises) {
       const f = meta.franchises.find(function (x) { return x.franchiseID === id; });
-      if (f) return f.name + " (" + id + ")";
+      if (f && f.name) return f.name + " (" + id + ")";
     }
-    return "franchise " + id;
+    return id;
   }
 
   // Suggested questions tailored to the current selection.
@@ -198,6 +198,18 @@ function App() {
     setChips(buildChips(s.filters.storeId || "", s.filters.sku || "", s.filters.minDate || "", s.filters.maxDate || ""));
   }
 
+  function backToFilters() {
+    setIsLocked(false);
+    setSalesSummary(null);
+    setMessages([]);
+    setConversationId(null);
+    setOpenSqlIdx(null);
+    setCurrentId(null);
+    setChatError("");
+    setChips([]);
+    // keep storeId / sku / dates so the form reopens prefilled with the current selection
+  }
+
   function deleteSession(id, e) {
     e.stopPropagation();
     setSessions(function (prev) {
@@ -263,7 +275,11 @@ function App() {
 
   const franchiseOptions = [{ id: "", label: "All franchises", sub: "No franchise filter" }].concat(
     (meta ? meta.franchises : []).map(function (fl) {
-      return { id: fl.franchiseID, label: fl.franchiseID + " \u2014 " + fl.name, sub: fl.city + ", " + fl.country };
+      return {
+        id: fl.franchiseID,
+        label: fl.name ? fl.franchiseID + " \u2014 " + fl.name : fl.franchiseID,
+        sub: fl.city ? fl.city + ", " + fl.country : "",
+      };
     }));
   const productOptions = [{ id: "", label: "All products", sub: "No product filter" }].concat(
     (meta ? meta.products : []).map(function (p) { return { id: p, label: p, sub: "Bakery product" }; }));
@@ -307,7 +323,10 @@ function App() {
       h("p", { className: "text-2xl font-bold text-amber-300" }, "$" + Number(salesSummary.total_sales).toLocaleString(undefined, { maximumFractionDigits: 2 }))),
     h("div", null,
       h("p", { className: "text-[11px] uppercase font-semibold text-amber-400/80 tracking-wider" }, "Orders"),
-      h("p", { className: "text-2xl font-bold text-amber-300" }, salesSummary.order_count)));
+      h("p", { className: "text-2xl font-bold text-amber-300" }, salesSummary.order_count)),
+    h("button", { onClick: backToFilters,
+      className: "ml-auto text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-amber-500/60 rounded-full px-3.5 py-1.5 text-slate-300 transition-colors" },
+      "\u21ba Change filters \u2014 go back"));
 
   const suggestionChips = isLocked && chips.length > 0 && !loadingChat &&
     h("div", { className: "mt-4" },

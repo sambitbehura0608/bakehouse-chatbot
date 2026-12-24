@@ -18,7 +18,9 @@ class _Col:
 
 class _Manifest:
     def __init__(self, cols):
-        self.columns = [_Col(c) for c in cols]
+        # Mirror the real SDK: columns live under manifest.schema.columns
+        from types import SimpleNamespace
+        self.schema = SimpleNamespace(columns=[SimpleNamespace(name=c) for c in cols])
 
 
 class _Err:
@@ -76,6 +78,8 @@ class FakeStatementExecution:
         self.calls.append(statement)
         if self.mode == "error":
             return _Resp(["x"], [], state=StatementState.FAILED, error=_Err("Synthetic warehouse failure"))
+        if "DISTINCT CAST(franchiseID" in statement:
+            return _Resp(["franchiseID"], [["3000015"]])
         if "sales_franchises" in statement:
             return _Resp(
                 ["franchiseID", "name", "city", "country"],
@@ -171,15 +175,15 @@ def test_meta_returns_franchises_products_range(client):
     assert body["franchises"][0]["franchiseID"] == "3000015"
     assert "Pearly Pies" in body["products"]
     assert body["date_range"] == {"min_date": "2024-05-01", "max_date": "2024-05-17"}
-    assert len(fake.statement_execution.calls) == 3
+    assert len(fake.statement_execution.calls) == 4  # ids, enrichment, products, range
 
 
 def test_meta_is_cached(client):
     c, fake = client
     c.get("/api/meta")
-    assert len(fake.statement_execution.calls) == 3
+    assert len(fake.statement_execution.calls) == 4  # ids, enrichment, products, range
     c.get("/api/meta")
-    assert len(fake.statement_execution.calls) == 3  # no new queries on second call
+    assert len(fake.statement_execution.calls) == 4  # ids, enrichment, products, range  # no new queries on second call
 
 
 def test_chat_starts_new_conversation_with_context_prefix(client):
