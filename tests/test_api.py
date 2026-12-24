@@ -89,10 +89,6 @@ class FakeStatementExecution:
             return _Resp(["product"], [["Outback Oatmeal"], ["Pearly Pies"]])
         if "MIN(DATE" in statement:
             return _Resp(["min_date", "max_date"], [["2024-05-01", "2024-05-17"]])
-        if "GROUP BY 1 ORDER BY 1" in statement:
-            return _Resp(["day", "total"], [["2024-05-01", "100"], ["2024-05-02", "150"]])
-        if "ORDER BY total DESC LIMIT 5" in statement:
-            return _Resp(["product", "total"], [["Pearly Pies", "200"], ["Outback Oatmeal", "120"]])
         if "ORDER BY dateTime" in statement:
             return _Resp(
                 ["dateTime", "franchiseID", "product", "quantity", "unitPrice", "totalPrice", "paymentMethod"],
@@ -249,18 +245,6 @@ def test_total_sales_includes_previous_window(client):
     assert body["prev_max_date"] == "2024-05-09"
     assert body["prev_total_sales"] == 615.0
     assert body["change_pct"] == round((1234.5 - 615.0) / 615.0 * 100, 1)
-
-
-def test_visuals_returns_trend_and_top_products(client):
-    c, fake = client
-    r = c.post("/api/visuals", json={
-        "store_id": "3000015", "sku": "", "min_date": "2024-05-01", "max_date": "2024-05-12",
-    })
-    body = r.json()
-    assert body["ok"] is True
-    assert body["trend"][0]["day"] == "2024-05-01"
-    assert float(body["trend"][1]["total"]) == 150.0
-    assert body["top_products"][0]["product"] == "Pearly Pies"
 
 
 def test_export_csv(client):

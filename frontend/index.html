@@ -61,41 +61,6 @@ function Combobox(props) {
           })));
 }
 
-// Daily sales trend as a dependency-free SVG line/area chart.
-function TrendChart(props) {
-  const rows = props.trend || [];
-  if (rows.length === 0) return h("p", { className: "text-xs text-slate-500" }, "No data in this window.");
-  const w = 560, hgt = 150, pad = 30;
-  const max = Math.max.apply(null, rows.map(function (r) { return Number(r.total); })) || 1;
-  const xs = rows.length === 1 ? [w / 2] : rows.map(function (r, i) { return pad + i * (w - 2 * pad) / (rows.length - 1); });
-  const ys = rows.map(function (r) { return hgt - pad - (Number(r.total) / max) * (hgt - 2 * pad); });
-  const pts = rows.map(function (r, i) { return xs[i] + "," + ys[i]; }).join(" ");
-  const area = (xs[0]) + "," + (hgt - pad) + " " + pts + " " + (xs[xs.length - 1]) + "," + (hgt - pad);
-  return h("svg", { viewBox: "0 0 " + w + " " + hgt, className: "w-full" },
-    h("line", { x1: pad, y1: hgt - pad, x2: w - pad, y2: hgt - pad, stroke: "#334155", strokeWidth: 1 }),
-    h("polygon", { points: area, fill: "rgba(245,158,11,0.15)" }),
-    h("polyline", { points: pts, fill: "none", stroke: "#f59e0b", strokeWidth: 2.5, strokeLinejoin: "round" }),
-    rows.map(function (r, i) { return h("circle", { key: i, cx: xs[i], cy: ys[i], r: 3, fill: "#f59e0b" }); }),
-    h("text", { x: pad, y: 16, fill: "#f59e0b", fontSize: 11 }, "$" + max.toLocaleString(undefined, { maximumFractionDigits: 0 })),
-    h("text", { x: pad, y: hgt - 8, fill: "#64748b", fontSize: 10 }, rows[0].day),
-    h("text", { x: w - pad, y: hgt - 8, fill: "#64748b", fontSize: 10, textAnchor: "end" }, rows[rows.length - 1].day));
-}
-
-// Top products as horizontal bars.
-function TopProducts(props) {
-  const rows = props.products || [];
-  if (rows.length === 0) return h("p", { className: "text-xs text-slate-500" }, "No data in this window.");
-  const max = Math.max.apply(null, rows.map(function (r) { return Number(r.total); })) || 1;
-  return h("div", { className: "space-y-2.5" },
-    rows.map(function (r) {
-      return h("div", { key: r.product, className: "flex items-center gap-2" },
-        h("span", { className: "w-36 shrink-0 text-xs text-slate-300 truncate", title: r.product }, r.product),
-        h("div", { className: "flex-1 h-3 bg-slate-800 rounded overflow-hidden" },
-          h("div", { className: "h-3 bg-amber-500 rounded", style: { width: (Number(r.total) / max * 100) + "%" } })),
-        h("span", { className: "w-20 text-right text-xs text-slate-400" }, "$" + Number(r.total).toLocaleString(undefined, { maximumFractionDigits: 0 })));
-    }));
-}
-
 function App() {
   const [email, setEmail] = useState(null);
   const [meta, setMeta] = useState(null);
@@ -119,8 +84,6 @@ function App() {
   const [conversationId, setConversationId] = useState(null);
   const [openSqlIdx, setOpenSqlIdx] = useState(null);
   const [chips, setChips] = useState([]);
-  const [visuals, setVisuals] = useState(null);
-  const [loadingVisuals, setLoadingVisuals] = useState(false);
 
   const [sessions, setSessions] = useState([]);
   const [currentId, setCurrentId] = useState(null);
@@ -185,19 +148,6 @@ function App() {
     ];
   }
 
-  function fetchVisuals(sid, skuVal, m0, m1) {
-    setLoadingVisuals(true);
-    setVisuals(null);
-    fetch("/api/visuals", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ store_id: sid, sku: skuVal, min_date: m0, max_date: m1 }),
-    }).then(function (r) { return r.json(); }).then(function (data) {
-      setVisuals(data && data.ok ? data : null);
-    }).catch(function () { setVisuals(null); })
-      .finally(function () { setLoadingVisuals(false); });
-  }
-
   // Auto-save the active session whenever it changes.
   useEffect(function () {
     if (!isLocked || !salesSummary) return;
@@ -230,7 +180,6 @@ function App() {
     setInput("");
     setChatError("");
     setChips([]);
-    setVisuals(null);
   }
 
   function restoreSession(s) {
@@ -248,7 +197,6 @@ function App() {
     setInput("");
     setChatError("");
     setChips(buildChips(s.filters.storeId || "", s.filters.sku || "", s.filters.minDate || "", s.filters.maxDate || ""));
-    fetchVisuals(s.filters.storeId || "", s.filters.sku || "", s.filters.minDate || "", s.filters.maxDate || "");
   }
 
   function backToFilters() {
@@ -260,7 +208,6 @@ function App() {
     setCurrentId(null);
     setChatError("");
     setChips([]);
-    setVisuals(null);
     // keep storeId / sku / dates so the form reopens prefilled with the current selection
   }
 
@@ -295,7 +242,6 @@ function App() {
         setCurrentId(null);
         setConversationId(null);
         setChips(buildChips(storeId, sku, minDate, maxDate));
-        fetchVisuals(storeId, sku, minDate, maxDate);
       } else {
         setSalesError(data.error || "Unknown error");
       }
@@ -404,18 +350,8 @@ function App() {
             className: "text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-amber-500/60 rounded-full px-3.5 py-1.5 text-slate-300 transition-colors" }, s);
         })));
 
-  const chartsCard = isLocked && (loadingVisuals || visuals) && h("div", { className: "bg-slate-900 border border-slate-800 rounded-2xl p-5 mb-5" },
-    h("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-6" },
-      h("div", null,
-        h("p", { className: "text-[11px] uppercase font-semibold text-slate-400 tracking-wider mb-2" }, "Daily sales trend"),
-        loadingVisuals ? h("p", { className: "text-xs text-slate-500" }, "Building chart...") : h(TrendChart, { trend: visuals ? visuals.trend : [] })),
-      h("div", null,
-        h("p", { className: "text-[11px] uppercase font-semibold text-slate-400 tracking-wider mb-2" }, "Top products (by sales)"),
-        loadingVisuals ? h("p", { className: "text-xs text-slate-500" }, "Building chart...") : h(TopProducts, { products: visuals ? visuals.top_products : [] }))));
-
   const chatArea = h("div", { className: "space-y-5" },
     summaryCard,
-    chartsCard,
     h("div", { className: "space-y-4" },
       messages.map(function (m, i) {
         return h("div", { key: i, className: "flex " + (m.role === "user" ? "justify-end" : "justify-start") },

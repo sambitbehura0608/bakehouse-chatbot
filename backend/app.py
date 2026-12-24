@@ -238,32 +238,6 @@ def get_total_sales(req: SalesFilterRequest):
     return out
 
 
-@app.post("/api/visuals")
-def get_visuals(req: SalesFilterRequest):
-    """Direct SQL for the session charts: daily trend and top products (no Genie round-trip)."""
-    where_clause = _filters_where(req.store_id, req.sku, req.min_date, req.max_date)
-    try:
-        trend = run_query(f"""
-            SELECT CAST(DATE(dateTime) AS STRING) AS day, SUM(totalPrice) AS total
-            FROM samples.bakehouse.sales_transactions
-            WHERE {where_clause}
-            GROUP BY 1 ORDER BY 1
-        """)
-        top = run_query(f"""
-            SELECT product, SUM(totalPrice) AS total
-            FROM samples.bakehouse.sales_transactions
-            WHERE {where_clause}
-            GROUP BY product ORDER BY total DESC LIMIT 5
-        """)
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-    return {
-        "ok": True,
-        "trend": [{"day": r["day"], "total": float(r["total"] or 0)} for r in trend],
-        "top_products": [{"product": r["product"], "total": float(r["total"] or 0)} for r in top],
-    }
-
-
 @app.get("/api/export")
 def export_csv(store_id: str = "", sku: str = "", min_date: str = "", max_date: str = ""):
     """Download the filtered window's transactions as CSV."""
