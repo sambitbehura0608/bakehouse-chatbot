@@ -26,6 +26,11 @@ jobs:
       - name: Run tests
         run: pytest tests -v
 
+      - name: Check frontend JS syntax
+        run: |
+          pip install esprima
+          python -c "import re, esprima; src = open('frontend/index.html').read(); js = re.search(r'<script>\\n(.*)</script>', src, re.S).group(1); esprima.parseScript(js); print('frontend JS syntax OK')"
+
   deploy:
     needs: test
     runs-on: ubuntu-latest
