@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -7,8 +8,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-WAREHOUSE_ID = "b5222af40072b535"
-GENIE_SPACE_ID = "01f1ff708b891b70a235a52931a16fb4"
+# Configurable via environment variables (see app.yaml); defaults match this workspace.
+WAREHOUSE_ID = os.getenv("WAREHOUSE_ID", "b5222af40072b535")
+GENIE_SPACE_ID = os.getenv("GENIE_SPACE_ID", "01f1ff708b891b70a235a52931a16fb4")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 w = None  # constructed lazily so tests can inject a fake client
@@ -72,6 +74,12 @@ def format_genie_message(msg):
 def serve_frontend():
     """Serve the React UI."""
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    """Liveness probe for monitoring."""
+    return {"status": "ok"}
 
 
 @app.get("/api/me")

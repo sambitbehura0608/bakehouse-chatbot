@@ -23,6 +23,7 @@ Pushes to `main` run the tests and, when they pass, auto-deploy the app.
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/` | GET | Serves the frontend |
+| `/api/health` | GET | Liveness probe |
 | `/api/me` | GET | Caller identity (X-Forwarded-Email), scopes saved sessions |
 | `/api/meta` | GET | Franchises, products and sales date range for the UI pickers (cached) |
 | `/api/total-sales` | POST | Fixed SQL over `samples.bakehouse.sales_transactions` for the filter window |

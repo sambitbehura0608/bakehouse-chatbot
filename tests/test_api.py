@@ -188,7 +188,9 @@ def test_chat_starts_new_conversation_with_context_prefix(client):
         "/api/chat",
         json={
             "message": "What is my best seller?",
-            "context": {"store_id": "3000015", "sku": "Pearly Pies", "min_date": "2024-05-01", "max_date": "2024-05-17"},
+            "context": {
+                "store_id": "3000015", "sku": "Pearly Pies", "min_date": "2024-05-01", "max_date": "2024-05-17"
+            },
         },
     )
     body = r.json()
@@ -214,3 +216,8 @@ def test_frontend_is_served(client):
     r = c.get("/")
     assert r.status_code == 200
     assert "Bakehouse" in r.text
+
+
+def test_health(client):
+    c, _ = client
+    assert c.get("/api/health").json() == {"status": "ok"}
